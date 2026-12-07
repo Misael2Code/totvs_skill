@@ -1,0 +1,16 @@
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Pastas locais de referência do workspace (não publicar neste repositório)
+catalogo_funcoes_advpl/
+dicionario_dados_protheus/
+meus-pets-oficial/
+po-theme-totvs/
