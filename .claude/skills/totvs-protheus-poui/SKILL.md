@@ -33,12 +33,14 @@ Skill consolidada com padrões do projeto de referência `meus-pets-oficial`, te
 - **Roteamento `FwCallApp`:** Mapear `{ path: '', redirectTo: 'index.html', pathMatch: 'full' }` e `{ path: 'index.html', component: HomeComponent }` para evitar erro de rota na abertura pelo `TWebEngine`.
 - **Consumo de API:** Tipar respostas paginadas com `{ items: T[], hasNext: boolean, remainingRecords: number }` compatível com `FWAdapterBaseV2`.
 
-### Empacotamento e Deploy (`FwCallApp`)
-1. Executar `ng build` (produção).
-2. Compactar o build em **`.zip`** (nunca `.rar`) e renomear para `<nome-da-aplicacao>.app`.
-3. Compilar `<nome-da-aplicacao>.app`, APIs TLPP e fonte chamador no RPO via **VS Code (TOTVS Developer Studio)**.
-4. No fonte chamador, invocar `FwCallApp("<nome-da-aplicacao>")` **exatamente sem a extensão `.app`**.
-5. Cadastrar a função chamadora no menu do Protheus via **`SIGACFG`**.
+### Empacotamento, Porta REST e Deploy (`FwCallApp`)
+1. **Separar Porta REST vs WebApp (`appserver.ini`):** Quando `MultiProtocolPort=1` estiver ativo na porta do SmartClient/WebApp (ex.: `1234`), configurar o REST TLPP em uma **porta dedicada** (ex.: `8080`) com `[HTTPV11]` (`Sockets=HTTPREST`), `[ONSTART]` / `[HTTPJOB]` (`MAIN=HTTP_START`), `Security=0` (em testes locais) e `CORSEnable=1` / `AllowOrigin=*` no `[HTTPURI]`. Garantir que `appConfig.json` e `environment.ts` apontem para `http://localhost:8080/rest`.
+2. **Build com Base Href Relativo:** Executar `ng build --configuration production --base-href ./` (obrigatório para o `TWebEngine` resolver bundles JS/CSS dentro de `/app-root/<app>/`).
+3. **Empacotamento `.app` (Compatível com Angular 17+):** Localizar o diretório onde o `index.html` foi gerado (raiz de `dist/<app>/` ou subpasta `dist/<app>/browser/`), copiar o conteúdo para `<app>/`, compactar em **`.zip`** (nunca `.rar`) e renomear para `<nome-da-aplicacao>.app`.
+4. **Liberar Extensão `.app` no TDS-VSCode:** Garantir que `.app` esteja incluído em `totvsLanguageServer.compiler.allowedExtensions` nas configurações do VS Code (sem isso, o compilador ignora o arquivo com `[SKIPPED]`) e compilar `<nome-da-aplicacao>.app`, APIs `.tlpp` e fonte chamador `.prw` no RPO.
+5. **Limpar Cache do `app-root` ao Atualizar:** Ao redeployar uma versão alterada do `.app`, excluir a pasta extraída `protheus_data/http-root/app-root/<app>_env_<environment>` (ou forçar `Ctrl + Shift + R` no navegador) para evitar cache de bundles antigos.
+6. **Menu e Chamada:** No fonte chamador, invocar `FwCallApp("<nome-da-aplicacao>")` **exatamente sem a extensão `.app`** e cadastrar a função no menu via `SIGACFG`.
+
 
 ---
 
@@ -52,10 +54,10 @@ Skill consolidada com padrões do projeto de referência `meus-pets-oficial`, te
 1. **Etapa Atual:** <Resumo objetivo do que acabou de ser criado/alterado no Backend TLPP e/ou Frontend Angular>.
 2. **Próximos Passos para Rodar no Protheus:**
    1. Gerar o build e empacotar o `.app` (`ng build` + `.zip` renomeado para `<nome>.app` — informar comando exato se houver alteração no frontend).
-   2. No VS Code (TOTVS Developer Studio), compilar no RPO o arquivo `<nome>.app` (se frontend alterado) e os fontes Backend modificados/criados (`.tlpp`/`.prw`).
+   2. No VS Code (TOTVS Developer Studio), confirmar que `.app` está em `totvsLanguageServer.compiler.allowedExtensions` e compilar no RPO o arquivo `<nome>.app` (se frontend alterado) e os fontes Backend modificados/criados (`.tlpp`/`.prw`).
    3. Confirmar que o fonte chamador executa `FwCallApp("<nome>")` (sem `.app`) e está compilado no RPO.
    4. *(Se for tela/rotina nova)* Cadastrar a função chamadora no menu pelo módulo `SIGACFG`.
-   5. Testar a abertura da rotina no SmartClient/WebApp e validar as requisições REST no AppServer.
+   5. Validar a abertura da rotina no WebApp/SmartClient (excluindo `http-root/app-root/<nome>_env_<environment>` se houver cache antigo) e confirmar no `appserver.ini` que o serviço REST está ativo em **porta dedicada diferente da porta multiprotocolo do WebApp** (ex.: WebApp na `1234` e REST na `8080` com CORS habilitado), alinhada com `appConfig.json` / `environment.ts`.
 ```
 
 ---

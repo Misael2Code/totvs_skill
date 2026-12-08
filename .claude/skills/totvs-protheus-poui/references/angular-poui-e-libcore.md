@@ -128,40 +128,66 @@ src/app/
 
 ---
 
-## 4. Automação de Build & Checklist de Deploy no Protheus
+## 4. Configuração de Porta REST, Automação de Build & Deploy `.app`
 
-### 4.1 Regra Crítica do Pacote `.app`
-- Gerar build com `ng build` (gera `dist/<nome-da-aplicacao>/`).
-- Compactar **obrigatoriamente em formato `.zip`** (NUNCA `.rar`, `.7z` ou `.tar`).
-- No `meus-pets-oficial.app`, o arquivo `.zip` contém a pasta `<nome-da-aplicacao>/` com `index.html`, bundles `.js`, `.css` e `assets/data/appConfig.json` dentro dela, renomeado para `<nome-da-aplicacao>.app`.
+### 4.1 Porta Dedicada REST vs Porta Multiprotocolo do WebApp (`appserver.ini`)
+Em ambientes com `MultiProtocolPort=1` (ex.: WebApp/TCP na porta `1234`), o servidor REST TLPP **não deve compartilhar a porta multiprotocolo**, pois requisições `/rest` caem no servidor estático (`Server: SD`) retornando `HTTP 404`. Configure uma porta dedicada (ex.: `8080`) com CORS habilitado:
 
-### 4.2 Automação em Único Passo (PowerShell e `package.json`)
+```ini
+[HTTPV11]
+Enable=1
+Sockets=HTTPREST
 
-**Script `package.json` multiplataforma (com `bestzip` ou PowerShell no Windows):**
-```json
-"scripts": {
-  "build": "ng build",
-  "build:app": "ng build --configuration production && powershell -NoProfile -Command \"Compress-Archive -Path 'dist/meu-app' -DestinationPath 'Backend/meu-app.zip' -Force; Move-Item -Path 'Backend/meu-app.zip' -Destination 'Backend/meu-app.app' -Force\""
-}
+[HTTPREST]
+Port=8080
+URIs=HTTPURI
+Security=0
+
+[HTTPURI]
+URL=/rest
+PrepareIn=99,01
+Instances=2,2
+CORSEnable=1
+AllowOrigin=*
+
+[ONSTART]
+jobs=HTTPJOB
+RefreshRate=30
+
+[HTTPJOB]
+MAIN=HTTP_START
+ENVIRONMENT=ENVIRONMENT
 ```
+- **Alinhamento no Frontend:** Configurar `"serverBackend": "http://localhost:8080"` no `appConfig.json` e apontar as URLs base de `environment.ts` / `environment.prod.ts` para `http://localhost:8080/rest/api/v1/...`.
 
-**Comando PowerShell direto (executar na raiz do projeto Angular):**
+### 4.2 Regras Críticas do Pacote `.app`
+- **Base Href Relativo:** Gerar build com `--base-href ./` para que o `index.html` não busque scripts na raiz `/` do servidor.
+- **Compatibilidade com `dist/<app>/browser/`:** Builders modernos (`@angular/build:application`) geram o `index.html` dentro de `dist/<app>/browser/`. O `.app` (formato `.zip`) deve conter a pasta `<nome-da-aplicacao>/` com o `index.html` diretamente dentro dela (`<nome-da-aplicacao>/index.html`).
+- **Extensão Permitida no VS Code:** Adicionar `".app"` na configuração `totvsLanguageServer.compiler.allowedExtensions` do VS Code; caso contrário, o compilador emitirá `[Warn] [SKIPPED] File extension ... is not in the allowed extensions list`.
+
+### 4.3 Automação em Único Passo (PowerShell)
+Executar na raiz do projeto Angular para compilar com `--base-href ./`, localizar automaticamente o `index.html` (com ou sem subpasta `browser`) e empacotar o `.app`:
+
 ```powershell
-$appName = "meu-app"
-ng build --configuration production
+$appName = "meus-pets"
+ng build --configuration production --base-href ./
 if ($LASTEXITCODE -ne 0) { throw "Falha no ng build" }
-$zipPath = "Backend\$appName.zip"
-$appPath = "Backend\$appName.app"
-if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-if (Test-Path $appPath) { Remove-Item $appPath -Force }
-Compress-Archive -Path "dist\$appName" -DestinationPath $zipPath -Force
-Rename-Item -Path $zipPath -NewName "$appName.app"
-```
-> **Dica Node.js puro (alternativa sem PowerShell):** usar `archiver` ou `adm-zip` em um script `scripts/pack-app.mjs` chamando `execSync('ng build --configuration production', { stdio: 'inherit' })` e gravando `Backend/<appName>.app` diretamente no formato ZIP.
 
-### 4.3 Checklist Completo de Deploy no Protheus
-1. **Gerar `.app`:** Rodar `npm run build:app` (ou o script PowerShell acima) e confirmar a geração de `Backend/<nome-da-aplicacao>.app`.
-2. **Compilar `.app` no RPO:** No VS Code (extensão **TOTVS Developer Studio**), conectar ao ambiente alvo, clicar com botão direito em `<nome-da-aplicacao>.app` e selecionar **Compilar**.
-3. **Compilar Fontes Backend:** Compilar no RPO os arquivos `.tlpp` (APIs) e `.prw` (MVC + fonte chamador `FwCallApp("<nome-da-aplicacao>")`).
-4. **Configurar Menu (`SIGACFG`):** Para telas novas, acessar **Configurador (`SIGACFG`) > Ambiente > Cadastros > Menu**, incluir o item apontando para a função chamadora (ex.: `U_callMeuApp` ou `callMeusPets`) e salvar/atualizar o menu (`.xnu`).
-5. **Validar Execução:** Abrir o **SmartClient** ou **WebApp**, acessar a rotina pelo menu configurado e validar carregamento do tema TOTVS, paginação (`FWAdapterBaseV2`) e chamadas REST.
+$index = Get-ChildItem -Path "dist" -Filter "index.html" -Recurse | Select-Object -First 1
+if (-not $index) { throw "index.html nao encontrado em dist/" }
+
+New-Item -ItemType Directory -Path "temp_app\$appName" -Force | Out-Null
+Copy-Item -Path "$($index.DirectoryName)\*" -Destination "temp_app\$appName" -Recurse -Force
+Compress-Archive -Path "temp_app\$appName" -DestinationPath "$appName.zip" -Force
+Move-Item -Path "$appName.zip" -Destination "dist\$appName.app" -Force
+Remove-Item -Path "temp_app" -Recurse -Force
+Write-Host "Pacote dist\$appName.app gerado com sucesso!" -ForegroundColor Green
+```
+
+### 4.4 Checklist Completo de Deploy no Protheus
+1. **Gerar `.app`:** Rodar o script PowerShell acima e confirmar `dist/<nome-da-aplicacao>.app`.
+2. **Compilar `.app` no RPO:** No VS Code (extensão **TOTVS Developer Studio**, com `.app` liberado em `allowedExtensions`), conectar ao ambiente alvo, clicar com botão direito em `<nome-da-aplicacao>.app` e selecionar **Compilar** (confirmar `[SUCCESS] Resource compiled successfully`).
+3. **Limpar Cache do `app-root`:** Se for atualização de um app já aberto antes, excluir a pasta `protheus_data/http-root/app-root/<nome>_env_<environment>` para forçar a reextração dos novos bundles.
+4. **Compilar Fontes Backend:** Compilar no RPO os arquivos `.tlpp` (APIs) e `.prw` (MVC + fonte chamador `FwCallApp("<nome-da-aplicacao>")`).
+5. **Configurar Menu (`SIGACFG`):** Para telas novas, acessar **Configurador (`SIGACFG`) > Ambiente > Cadastros > Menu**, incluir o item apontando para a função chamadora, salvar o `.xnu` e vinculá-lo ao usuário no cadastro de usuários.
+6. **Validar Execução:** Abrir o **WebApp** na porta multiprotocolo (ex.: `1234`), acessar a rotina pelo menu e confirmar o consumo das APIs REST na porta dedicada (ex.: `8080`).
